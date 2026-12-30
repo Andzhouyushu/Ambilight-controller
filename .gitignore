@@ -1,0 +1,28 @@
+# Node / 前端
+node_modules/
+dist/
+.vite/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+*.pdb
+*.ilk
+
+# 本地配置与便携版产物
+config.json
+portable.txt
+release/
+dist-portable/
+*.zip
+*.exe
+
+# IDE / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# 如果固件里拆了敏感信息
+Firmware/**/secrets.h
