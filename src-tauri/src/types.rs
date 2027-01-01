@@ -54,19 +54,27 @@ impl Default for Segment {
 pub struct Settings {
     pub mode: String, // "screen" | "audio" | "game"
     pub audio_enabled: bool,
+    pub audio_effect: String,
     pub audio_sensitivity: f32,
     pub audio_noise_floor: f32,
+    pub audio_speed: f32,
+    pub audio_decay: f32,
+    pub audio_peak_hold: bool,
+    pub audio_mirror: bool,
     pub audio_game_mode: bool,
     pub audio_low_color: [u8; 3],
     pub audio_mid_color: [u8; 3],
     pub audio_high_color: [u8; 3],
     pub audio_stereo_split: bool,
 
-    pub audio_effect: String, // spectrum_lr / spectrum_mirror / vu_meter / peak_vu / bass_pulse / aurora_breath / rainbow_beat / meteor_audio / energy_wave / waveform / game_cue / combo_spectrum
-    pub audio_speed: f32,
-    pub audio_decay: f32,
-    pub audio_peak_hold: bool,
-    pub audio_mirror: bool,
+    // 高级：FFT 频段与增益
+    pub audio_low_hz: f32,
+    pub audio_low_mid_hz: f32,
+    pub audio_high_hz: f32,
+    pub audio_max_hz: f32,
+    pub audio_gain_low: f32,
+    pub audio_gain_mid: f32,
+    pub audio_gain_high: f32,
 
     pub segments: Vec<Segment>,
     pub reverse_all: bool,
@@ -79,9 +87,9 @@ pub struct Settings {
     pub inset_top: u32,
     pub inset_bottom: u32,
 
-    pub sample_multiplier: u8,
-    pub spatial_smooth: u8,
-    pub ema_alpha: f32,
+    pub sample_multiplier: u8, // 1..8
+    pub spatial_smooth: u8,    // 0=none, 1=3-tap, 2=5-tap
+    pub ema_alpha: f32,        // 0.1..1.0
 
     pub brightness: f32,
     pub max_brightness: f32,
@@ -95,6 +103,10 @@ pub struct Settings {
     pub dead_zone: f32,
     pub min_brightness: f32,
 
+    // 高级：色彩科学
+    pub color_temperature: f32,
+    pub dithering: bool,
+
     pub monitor_index: usize,
     pub capture_fps: u64,
     pub send_fps: u64,
@@ -107,6 +119,8 @@ pub struct Settings {
     pub udp_port: u16,
     pub heartbeat_timeout_sec: u64,
     pub log_enabled: bool,
+
+    pub wifi_tx_power: i32,
 }
 
 impl Default for Settings {
@@ -114,18 +128,27 @@ impl Default for Settings {
         Self {
             mode: "screen".to_string(),
             audio_enabled: true,
-            audio_sensitivity: 1.8,//这里改成1.5也行
-            audio_noise_floor: 0.015,
-            audio_game_mode: true,
-            audio_low_color: [255, 40, 20],
-            audio_mid_color: [40, 160, 255],
-            audio_high_color: [40, 255, 120],
-            audio_stereo_split: true,
             audio_effect: "combo_spectrum".to_string(),
+            audio_sensitivity: 1.8,
+            audio_noise_floor: 0.015,
             audio_speed: 1.0,
             audio_decay: 0.88,
             audio_peak_hold: true,
             audio_mirror: false,
+            audio_game_mode: false,
+            audio_low_color: [255, 40, 20],
+            audio_mid_color: [40, 160, 255],
+            audio_high_color: [40, 255, 120],
+            audio_stereo_split: false,
+
+            audio_low_hz: 20.0,
+            audio_low_mid_hz: 200.0,
+            audio_high_hz: 2000.0,
+            audio_max_hz: 8000.0,
+            audio_gain_low: 1.0,
+            audio_gain_mid: 1.0,
+            audio_gain_high: 1.0,
+
             segments: vec![
                 Segment { edge: Edge::Left, count: 16, start: 0.0, end: 1.0, reverse: false },
                 Segment { edge: Edge::Top, count: 26, start: 0.0, end: 1.0, reverse: false },
@@ -134,14 +157,17 @@ impl Default for Settings {
             reverse_all: false,
             mirror_h: false,
             mirror_v: false,
+
             inset_enabled: true,
             inset_left: 8,
             inset_right: 8,
             inset_top: 8,
             inset_bottom: 8,
+
             sample_multiplier: 2,
             spatial_smooth: 1,
             ema_alpha: 0.65,
+
             brightness: 0.8,
             max_brightness: 1.0,
             gamma: 2.2,
@@ -153,6 +179,10 @@ impl Default for Settings {
             gain_b: 1.0,
             dead_zone: 0.03,
             min_brightness: 0.02,
+
+            color_temperature: 6500.0,
+            dithering: false,
+
             monitor_index: 0,
             capture_fps: 20,
             send_fps: 30,
@@ -160,10 +190,13 @@ impl Default for Settings {
             idle_fps: 3,
             idle_diff_threshold: 0.01,
             idle_frames: 10,
+
             esp_ip: "192.168.1.8".to_string(),
             udp_port: 21324,
             heartbeat_timeout_sec: 5,
             log_enabled: true,
+
+            wifi_tx_power: 8,
         }
     }
 }
@@ -173,7 +206,6 @@ impl Settings {
         self.segments.iter().map(|s| s.count).sum()
     }
 }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -185,14 +217,20 @@ pub struct UiSettings {
     pub compact: bool,
     pub preview_overlay: bool,
     pub sidebar_width: f32,
+
     pub bg_mode: String,
     pub wallpaper: String,
-    pub bg_dim: f32,  
-    pub wall_mode: String,      // "dark" | "light" | "black" | "white" | "custom"
-    pub wall_wallpaper: String, // 虚拟桌面自定义壁纸 dataURL
-    pub wall_dim: f32,          // 壁纸/墙面压暗程度 0.0~0.8
+    pub bg_dim: f32,
+    pub bg_blur: f32,
+    pub bg_opacity: f32,
+    pub bg_saturation: f32,
+    pub bg_color_a: String,
+    pub bg_color_b: String,
 
-    // 预览高级校正
+    pub wall_mode: String,
+    pub wall_wallpaper: String,
+    pub wall_dim: f32,
+
     pub show_leds: bool,
     pub halo_enabled: bool,
     pub halo_strength: f32,
@@ -200,9 +238,13 @@ pub struct UiSettings {
     pub halo_gamma: f32,
     pub halo_max_alpha: f32,
 
-    // 多显示器预览
     pub show_monitors: bool,
     pub hidden_monitors: Vec<usize>,
+
+    pub simple_mode: bool,
+    pub mouse_spotlight: bool,
+    pub show_status_bar: bool,
+    pub show_led_indices: bool,
 }
 
 impl Default for UiSettings {
@@ -214,35 +256,47 @@ impl Default for UiSettings {
             glass: true,
             compact: false,
             preview_overlay: true,
+            sidebar_width: 340.0,
+
             bg_mode: "default".to_string(),
             wallpaper: String::new(),
             bg_dim: 0.25,
-            wall_mode: "default".to_string(),
+            bg_blur: 18.0,
+            bg_opacity: 0.72,
+            bg_saturation: 160.0,
+            bg_color_a: "#1b2433".to_string(),
+            bg_color_b: "#0d1117".to_string(),
+
+            wall_mode: "dark".to_string(),
             wall_wallpaper: String::new(),
-            wall_dim: 0.5,
-            sidebar_width: 340.0,
+            wall_dim: 0.25,
+
             show_leds: true,
             halo_enabled: true,
             halo_strength: 0.55,
             halo_radius: 0.26,
             halo_gamma: 1.8,
             halo_max_alpha: 0.26,
+
             show_monitors: true,
             hidden_monitors: Vec::new(),
+
+            simple_mode: false,
+            mouse_spotlight: true,
+            show_status_bar: true,
+            show_led_indices: false,
         }
     }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
-    pub struct AppConfig {
+pub struct AppConfig {
     pub active_profile: String,
     pub profiles: BTreeMap<String, Settings>,
     pub ui: UiSettings,
     pub autostart: bool,
 }
-
-
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -281,7 +335,6 @@ impl Default for AppConfig {
             ui: UiSettings::default(),
             autostart: false,
         }
-        
     }
 }
 
@@ -303,6 +356,49 @@ pub struct DeviceInfo {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeviceTelemetry {
+    pub online: bool,
+    pub heap_free: u32,
+    pub heap_total: u32,
+    pub heap_min_free: u32,
+    pub heap_max_alloc: u32,
+    pub psram_free: u32,
+    pub psram_total: u32,
+    pub rssi: i32,
+    pub wifi_channel: u8,
+    pub tx_power_dbm: f32,
+    pub uptime_s: u64,
+    pub leds: usize,
+    pub dev_fps: f32,
+    pub cpu_load: f32,
+    pub power_w: f32,
+    pub reset_reason: i32,
+}
+
+impl Default for DeviceTelemetry {
+    fn default() -> Self {
+        Self {
+            online: false,
+            heap_free: 0,
+            heap_total: 357808,
+            heap_min_free: 0,
+            heap_max_alloc: 0,
+            psram_free: 0,
+            psram_total: 0,
+            rssi: 0,
+            wifi_channel: 0,
+            tx_power_dbm: 0.0,
+            uptime_s: 0,
+            leds: 0,
+            dev_fps: 0.0,
+            cpu_load: 0.0,
+            power_w: 0.0,
+            reset_reason: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatsSummary {
     pub running: bool,
     pub capture_fps: f32,
@@ -313,6 +409,10 @@ pub struct StatsSummary {
     pub adaptive_sleeping: bool,
     pub monitor_size: (u32, u32),
     pub total_leds: usize,
+    pub capture_ms: f32,
+    pub process_ms: f32,
+    pub frame_ms: f32,
+    pub capture_backend: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -327,6 +427,10 @@ pub struct RuntimeStats {
     pub monitor_size: (u32, u32),
     pub total_leds: usize,
     pub logs: Vec<String>,
+    pub capture_ms: f32,
+    pub process_ms: f32,
+    pub frame_ms: f32,
+    pub capture_backend: String,
 }
 
 impl Default for RuntimeStats {
@@ -342,6 +446,10 @@ impl Default for RuntimeStats {
             monitor_size: (0, 0),
             total_leds: 58,
             logs: Vec::new(),
+            capture_ms: 0.0,
+            process_ms: 0.0,
+            frame_ms: 0.0,
+            capture_backend: "xcap".to_string(),
         }
     }
 }
@@ -358,6 +466,10 @@ impl RuntimeStats {
             adaptive_sleeping: self.adaptive_sleeping,
             monitor_size: self.monitor_size,
             total_leds: self.total_leds,
+            capture_ms: self.capture_ms,
+            process_ms: self.process_ms,
+            frame_ms: self.frame_ms,
+            capture_backend: self.capture_backend.clone(),
         }
     }
 }
@@ -374,6 +486,7 @@ pub struct StatePayload {
     pub stats: RuntimeStats,
     pub leds: Vec<Rgb>,
     pub monitors: Vec<MonitorInfo>,
+    pub device_telemetry: DeviceTelemetry,
 }
 
 pub struct AppState {
@@ -390,19 +503,10 @@ pub struct AppState {
     pub capture_prev: Vec<Rgb>,
     pub last_capture_at: Instant,
     pub capture_interval_ms: f32,
+    pub device_telemetry: DeviceTelemetry,
 }
 
 impl AppState {
-    pub fn audio_source_active(&self) -> bool {
-        let s = self.active_settings();
-        s.audio_enabled && (s.mode == "audio" || s.mode == "game")
-    }
-
-    pub fn clear_audio_frame(&mut self) {
-        let n = self.active_settings().total_leds();
-        self.leds = vec![Rgb::default(); n];
-    }
-
     pub fn new(config: AppConfig, config_path: PathBuf, monitors: Vec<MonitorInfo>) -> Self {
         Self {
             config,
@@ -413,10 +517,12 @@ impl AppState {
             current_stop: None,
             last_save: Instant::now(),
             logs: VecDeque::new(),
+
             capture_curr: Vec::new(),
             capture_prev: Vec::new(),
             last_capture_at: Instant::now(),
             capture_interval_ms: 50.0,
+            device_telemetry: DeviceTelemetry::default(),
         }
     }
 
@@ -444,6 +550,15 @@ impl AppState {
             self.logs.pop_front();
         }
         self.stats.logs = self.logs.iter().cloned().collect();
-        
+    }
+
+    pub fn audio_source_active(&self) -> bool {
+        let s = self.active_settings();
+        s.audio_enabled && (s.mode == "audio" || s.mode == "game")
+    }
+
+    pub fn clear_audio_frame(&mut self) {
+        let n = self.active_settings().total_leds();
+        self.leds = vec![Rgb::default(); n];
     }
 }

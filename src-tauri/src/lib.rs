@@ -13,7 +13,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
-use capture::{discover_devices_blocking, refresh_monitors_list, spawn_capture};
+use capture::{discover_devices_blocking, refresh_monitors_list, spawn_capture, spawn_telemetry_thread};
+
 use config::save_config;
 use types::{
     AppState, DeviceInfo, MonitorInfo, RuntimeStats, Settings, StatePayload, UiSettings,
@@ -121,14 +122,15 @@ fn build_payload(st: &AppState) -> StatePayload {
         stats,
         leds: st.leds.clone(),
         monitors: st.monitors.clone(),
+        device_telemetry: st.device_telemetry.clone(),
     }
 }
-
 #[tauri::command]
 fn get_state(state: State<'_, Arc<Mutex<AppState>>>) -> StatePayload {
     let st = state.lock().unwrap();
     build_payload(&st)
 }
+
 
 #[tauri::command]
 fn update_settings(
@@ -136,13 +138,18 @@ fn update_settings(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Settings {
     let mut st = state.lock().unwrap();
+    let old_mode = st.active_settings().mode.clone();
     st.set_active_settings(settings.clone());
+    if old_mode != settings.mode {
+        st.push_log(format!("Mode switched: {} -> {}", old_mode, settings.mode));
+    }
     if !st.audio_source_active() {
         st.clear_audio_frame();
     }
     persist_throttled(&mut st);
     settings
 }
+
 
 #[tauri::command]
 fn update_ui_settings(
@@ -250,10 +257,20 @@ fn clear_logs(state: State<'_, Arc<Mutex<AppState>>>) {
 }
 
 #[tauri::command]
-async fn discover_devices(port: u16, timeout_ms: u64) -> Result<Vec<DeviceInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || discover_devices_blocking(port, timeout_ms))
-        .await
-        .map_err(|e| e.to_string())
+async fn discover_devices(
+    port: u16,
+    timeout_ms: u64,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<Vec<DeviceInfo>, String> {
+    let extra_ip = {
+        let st = state.lock().unwrap();
+        Some(st.active_settings().esp_ip)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        discover_devices_blocking(port, timeout_ms, extra_ip)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -322,7 +339,7 @@ pub fn run() {
             send_test_pulse,
             set_autostart
         ])
-        .setup(|app| {
+                .setup(|app| {
             let (config, path) = config::load_or_init(app.handle());
             let monitors = refresh_monitors_list();
             let state = Arc::new(Mutex::new(AppState::new(config, path, monitors)));
@@ -344,7 +361,6 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "quit" => app.exit(0),
                     "show" => {
-                        // 右键菜单是纯显示/隐藏
                         toggle_window_visible(app);
                     }
                     "toggle" => {
@@ -384,10 +400,33 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // 自动启动抓屏
-            start_capture_impl(app.handle().clone(), state);
+            // 关闭窗口最小化到托盘 + 记录焦点变化
+            if let Some(win) = app.get_webview_window("main") {
+                let win_for_close = win.clone();
+                win.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = win_for_close.hide();
+                    }
+                    WindowEvent::Focused(focused) => {
+                        let m = LAST_FOCUS_LOST.get_or_init(|| Mutex::new(None));
+                        let mut guard = m.lock().unwrap();
+                        if *focused {
+                            *guard = None;
+                        } else {
+                            *guard = Some(Instant::now());
+                        }
+                    }
+                    _ => {}
+                });
+            }
+
+            // 自动启动抓屏 + 遥测线程
+            start_capture_impl(app.handle().clone(), state.clone());
+            spawn_telemetry_thread(app.handle().clone(), state.clone());
+
             Ok(())
         })
-        .run(tauri::generate_context!())
+                .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

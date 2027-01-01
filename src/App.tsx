@@ -8,6 +8,18 @@ type Edge = "left" | "top" | "right" | "bottom";
 type Segment = { edge: Edge; count: number; start: number; end: number; reverse: boolean };
 
 type Settings = {
+  
+  audio_low_hz: number;
+  audio_low_mid_hz: number;
+  audio_high_hz: number;
+  audio_max_hz: number;
+  audio_gain_low: number;
+  audio_gain_mid: number;
+  audio_gain_high: number;
+  color_temperature: number;
+  dithering: boolean;
+
+
   mode: string;
   audio_enabled: boolean;
   audio_effect: string;
@@ -27,7 +39,8 @@ type Settings = {
   reverse_all: boolean;
   mirror_h: boolean;
   mirror_v: boolean;
-
+  
+ 
   inset_enabled: boolean;
   inset_left: number;
   inset_right: number;
@@ -62,9 +75,25 @@ type Settings = {
   udp_port: number;
   heartbeat_timeout_sec: number;
   log_enabled: boolean;
+
+   wifi_tx_power: number;
 };
 
 type UiSettings = {
+
+
+  show_led_indices: boolean;
+
+
+
+  advanced_mode: boolean;
+  bg_blur: number;
+  bg_opacity: number;
+  bg_saturation: number;
+  bg_color_a: string;
+  bg_color_b: string;
+
+
   language: string;
   theme: string;
   accent: string;
@@ -86,6 +115,8 @@ type UiSettings = {
   halo_max_alpha: number;
   show_monitors: boolean;
   hidden_monitors: number[];
+  show_status_bar: boolean;
+  simple_mode: boolean;
 };
 
 type AppConfig = {
@@ -96,6 +127,11 @@ type AppConfig = {
 };
 
 type StatsSummary = {
+  capture_ms: number;
+  process_ms: number;
+  frame_ms: number;
+  capture_backend: string;
+
   running: boolean;
   capture_fps: number;
   send_fps: number;
@@ -107,7 +143,13 @@ type StatsSummary = {
   total_leds: number;
 };
 
-type RuntimeStats = StatsSummary & { logs: string[] };
+type RuntimeStats = StatsSummary & {  
+
+  capture_ms: number;
+  process_ms: number;
+  frame_ms: number;
+  capture_backend: string;
+  logs: string[] };
 
 type MonitorInfo = {
   index: number;
@@ -129,8 +171,31 @@ type StatePayload = {
   stats: RuntimeStats;
   leds: Rgb[];
   monitors: MonitorInfo[];
+  device_telemetry: DeviceTelemetry;
 };
 
+
+const clampPct = (v: number, min: number, max: number) =>
+  Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
+
+type DeviceTelemetry = {
+  online: boolean;
+  heap_free: number;
+  heap_total: number;
+  heap_min_free: number;
+  heap_max_alloc: number;
+  psram_free: number;
+  psram_total: number;
+  rssi: number;
+  wifi_channel: number;
+  tx_power_dbm: number;
+  uptime_s: number;
+  leds: number;
+  dev_fps: number;
+  cpu_load: number;
+  power_w: number;
+  reset_reason: number;
+};
 const STRINGS = {
   zh: {
     appTitle: "Ambilight Controller",
@@ -309,9 +374,23 @@ const STRINGS = {
 } as const;
 
 type LangKey = keyof typeof STRINGS.zh;
-type TabKey = "layout" | "capture" | "color" | "audio" | "device" | "theme";
-const TAB_ORDER: TabKey[] = ["layout", "capture", "color", "audio", "device", "theme"];
-
+type TabKey =
+  | "layout"
+  | "capture"
+  | "color"
+  | "audio"
+  | "device"
+  | "theme"
+  | "advanced";
+const TAB_ORDER: TabKey[] = [
+  "layout",
+  "capture",
+  "color",
+  "audio",
+  "device",
+  "theme",
+  "advanced",
+];
 
 const AUDIO_EFFECTS = [
   { value: "combo_spectrum", zh: "综合律动混音", en: "Combo Spectrum" },
@@ -338,7 +417,20 @@ const hexToRgb = (hex: string): [number, number, number] => [
 ];
 
 const defaultSettings: Settings = {
+  audio_low_hz: 20,
+  audio_low_mid_hz: 200,
+  audio_high_hz: 2000,
+  audio_max_hz: 8000,
+  audio_gain_low: 1,
+  audio_gain_mid: 1,
+  audio_gain_high: 1,
+  color_temperature: 6500,
+  dithering: false,
+
+
+  
   mode: "screen",
+
   audio_enabled: true,
   audio_effect: "combo_spectrum",
   audio_sensitivity: 1.8,
@@ -390,9 +482,24 @@ const defaultSettings: Settings = {
   udp_port: 21324,
   heartbeat_timeout_sec: 5,
   log_enabled: true,
+  wifi_tx_power: 8,
 };
 
 const defaultUi: UiSettings = {
+
+  show_led_indices: false,
+
+
+
+
+  advanced_mode: false,
+  bg_blur: 18,
+  bg_opacity: 0.72,
+  bg_saturation: 160,
+  bg_color_a: "#1b2433",
+  bg_color_b: "#0d1117",
+
+
   language: "zh",
   theme: "dark",
   accent: "blue",
@@ -412,12 +519,99 @@ const defaultUi: UiSettings = {
   halo_radius: 0.26,
   halo_gamma: 1.8,
   halo_max_alpha: 0.26,
-
+  show_status_bar: true,
   show_monitors: true,
   hidden_monitors: [],
+  simple_mode: false,
 };
 
 export default function App() {
+
+  const defaultTelemetry: DeviceTelemetry = {
+    online: false,
+    heap_free: 0,
+    heap_total: 357808,
+    heap_min_free: 0,
+    heap_max_alloc: 0,
+    psram_free: 0,
+    psram_total: 0,
+    rssi: 0,
+    wifi_channel: 0,
+    tx_power_dbm: 0,
+    uptime_s: 0,
+    leds: 0,
+    dev_fps: 0,
+    cpu_load: 0,
+    power_w: 0,
+    reset_reason: 0,
+  };
+
+const [telemetry, setTelemetry] = useState<DeviceTelemetry>({
+  online: false,
+  heap_free: 0,
+  heap_total: 357808,
+  heap_min_free: 0,
+  heap_max_alloc: 0,
+  psram_free: 0,
+  psram_total: 0,
+  rssi: 0,
+  wifi_channel: 0,
+  tx_power_dbm: 0,
+  uptime_s: 0,
+  leds: 0,
+  dev_fps: 0,
+  cpu_load: 0,
+  power_w: 0,
+  reset_reason: 0,
+});
+
+//前端增加“图示 / 列表 / 隐藏”三种数字孪生视图
+
+const [twinVisible, setTwinVisible] = useState(true);
+
+
+    // 按钮点击涟漪 + 左/中/右分区反馈
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      const el = target?.closest(
+        ".btn, .nav-item, .seg-btn, .tab, .accent-dot"
+      ) as HTMLElement | null;
+      if (!el) return;
+
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const xRatio = (e.clientX - rect.left) / rect.width;
+      const zone = xRatio < 0.34 ? "left" : xRatio > 0.66 ? "right" : "mid";
+      el.dataset.zone = zone;
+
+      // 涟漪中心按真实点击位置
+      const size = Math.max(rect.width, rect.height) * 1.25;
+      const ripple = document.createElement("span");
+      ripple.className = "ripple";
+      ripple.style.width = `${size}px`;
+      ripple.style.height = `${size}px`;
+      ripple.style.left = `${e.clientX - rect.left - size / 2}px`;
+      ripple.style.top = `${e.clientY - rect.top - size / 2}px`;
+      el.appendChild(ripple);
+
+      window.setTimeout(() => {
+        ripple.remove();
+      }, 480);
+    };
+
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
+
+//添加 booting 状态
+  const [booting, setBooting] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setBooting(false), 850);
+    return () => clearTimeout(timer);
+  }, []);
     // 禁用默认右键菜单（另存为/复制图像/检查）
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -438,6 +632,12 @@ export default function App() {
   });
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [stats, setStats] = useState<RuntimeStats>({
+
+
+    capture_ms: 0,
+    process_ms: 0,
+    frame_ms: 0,
+    capture_backend: "xcap",
     running: false,
     capture_fps: 0,
     send_fps: 0,
@@ -516,15 +716,20 @@ export default function App() {
     setActiveTab(tab);
   };
 
+ 
   useEffect(() => {
     const root = document.documentElement;
+
     const applyTheme = () => {
+      // 1. 明暗主题
       const isDark =
         ui.theme === "dark" ||
         (ui.theme === "system" &&
           window.matchMedia("(prefers-color-scheme: dark)").matches);
       root.dataset.theme = isDark ? "dark" : "light";
-        const accent = ui.accent || "blue";
+
+      // 2. 强调色：预设 or 自定义 #RRGGBB
+      const accent = ui.accent || "blue";
       const isHex = /^#[0-9a-fA-F]{6}$/.test(accent);
       if (isHex) {
         const r = parseInt(accent.slice(1, 3), 16);
@@ -538,23 +743,35 @@ export default function App() {
         root.style.removeProperty("--accent");
         root.style.removeProperty("--accent-soft");
       }
+
+      // 3. 界面模式
       root.dataset.glass = String(ui.glass);
       root.dataset.compact = String(ui.compact);
       root.dataset.bg = ui.bg_mode || "default";
-      root.style.setProperty("--bg-dim", String(ui.bg_dim ?? 0.25));
-      // 关键：侧栏宽度变量
+      root.dataset.simple = String(ui.simple_mode ?? false);
+
+      // 4. 布局与背景变量
       root.style.setProperty("--sidebar-width", `${ui.sidebar_width ?? 340}px`);
+      root.style.setProperty("--bg-dim", String(ui.bg_dim ?? 0.25));
+      root.style.setProperty("--bg-blur", `${ui.bg_blur ?? 18}px`);
+      root.style.setProperty("--bg-opacity", String(ui.bg_opacity ?? 0.72));
+      root.style.setProperty("--bg-saturation", `${ui.bg_saturation ?? 160}%`);
+      root.style.setProperty("--bg-color-a", ui.bg_color_a || "#1b2433");
+      root.style.setProperty("--bg-color-b", ui.bg_color_b || "#0d1117");
+
+      // 5. 自定义应用壁纸
       if (ui.wallpaper) {
         root.style.setProperty("--wallpaper", `url("${ui.wallpaper}")`);
       } else {
         root.style.removeProperty("--wallpaper");
       }
     };
+
     applyTheme();
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", applyTheme);
     return () => mq.removeEventListener("change", applyTheme);
-  }, [
+  },     [
     ui.theme,
     ui.accent,
     ui.glass,
@@ -563,6 +780,13 @@ export default function App() {
     ui.wallpaper,
     ui.bg_dim,
     ui.sidebar_width, // 必须加进来
+    ui.bg_dim,
+    ui.simple_mode,
+    ui.bg_blur,
+    ui.bg_opacity,
+    ui.bg_saturation,
+    ui.bg_color_a,
+    ui.bg_color_b,
   ]);
 
   useEffect(() => {
@@ -580,6 +804,9 @@ export default function App() {
         setSettings({ ...defaultSettings, ...active });
         setStats({ ...stats, ...payload.stats });
         setMonitors(payload.monitors || []);
+        if (payload.device_telemetry) {
+          setTelemetry({ ...defaultTelemetry, ...payload.device_telemetry });
+        }
         ledsRef.current = payload.leds || [];
       })
       .catch((err) => console.error("get_state failed", err));
@@ -601,10 +828,14 @@ export default function App() {
         }));
       }
     });
+        const unlistenTelemetry = listen<DeviceTelemetry>("device_telemetry", (event) => {
+      if (event.payload) setTelemetry(event.payload);
+    });
 
     return () => {
       unlistenFrame.then((fn) => fn());
       unlistenStats.then((fn) => fn());
+      unlistenTelemetry.then((fn) => fn());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -674,7 +905,7 @@ export default function App() {
       const top = cy - sh / 2;
 
       // 1. 墙面/桌面背景
-            // 1. 虚拟墙面背景（支持深/浅/纯黑/纯白/自定义壁纸）
+      // 1. 虚拟墙面背景（支持深/浅/纯黑/纯白/自定义壁纸）
       const wallMode = uiset.wall_mode || "dark";
       const wallDim = uiset.wall_dim ?? 0.25;
       const wallImg = wallpaperImgRef.current;
@@ -765,7 +996,14 @@ export default function App() {
       const ledRadius = Math.max(2.2, spacing * 0.32);
       const offset = ledRadius * 2.6;
 
-      type PhysicalLed = { x: number; y: number; r: number; g: number; b: number };
+type PhysicalLed = {
+  x: number;
+  y: number;
+  r: number;
+  g: number;
+  b: number;
+  idx: number;
+};
       const physicalLeds: PhysicalLed[] = [];
 
       let ledIndex = 0;
@@ -801,9 +1039,11 @@ export default function App() {
 
           const colorIdx = s.reverse_all && total > 0 ? total - 1 - ledIndex : ledIndex;
           const led = leds[colorIdx] || { r: 0, g: 0, b: 0 };
-          physicalLeds.push({ x: px, y: py, r: led.r, g: led.g, b: led.b });
+          physicalLeds.push({ x: px, y: py, r: led.r, g: led.g, b: led.b, idx: ledIndex });
+          
           ledIndex++;
         }
+        
       }
 
       // 2. 墙面漫反射光晕（非线性感知 + 过曝上限）
@@ -836,8 +1076,16 @@ export default function App() {
           ctx.beginPath();
           ctx.arc(pl.x, pl.y, glowRadius, 0, Math.PI * 2);
           ctx.fill();
+                    if (uiset.show_led_indices) {
+            ctx.fillStyle = "rgba(255,255,255,0.85)";
+            ctx.font = `${Math.max(8, Math.floor(ledRadius * 1.4))}px system-ui, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(pl.idx), pl.x, pl.y);
+          }
         }
         ctx.restore();
+        
       }
 
       // 3. 支架与底座
@@ -1027,6 +1275,10 @@ export default function App() {
   const patch = <K extends keyof Settings>(key: K, value: Settings[K]) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
+         {/*     //底部装来了增加 变量    */}
+    const formatCount = (n: number) =>
+    n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` :
+    n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${n}`;
 
   const patchInset = (
     key: "inset_left" | "inset_right" | "inset_top" | "inset_bottom",
@@ -1218,53 +1470,19 @@ export default function App() {
   const totalLeds = settings.segments.reduce((sum, s) => sum + s.count, 0);
 
   return (
-    <div className="app">
-      <div className="topbar">
+    <>
+      {booting && (
+        <div className="splash">
+          <div className="splash-logo">Ambilight Controller</div>
+          <div className="splash-sub">Initializing display pipeline…</div>
+          <div className="splash-bar"><div className="splash-bar-fill" /></div>
+        </div>
+      )}
+
+      <div className="app">
+            <div className="topbar">
         <span className="title">{t("appTitle")}</span>
-        <span className="pill">
-          <span
-            className={`dot ${stats.running ? (stats.adaptive_sleeping ? "sleep" : "running") : ""}`}
-          />
-          {stats.running ? (stats.adaptive_sleeping ? t("sleeping") : t("running")) : t("stopped")}
-        </span>
-        <span className="pill">
-          {t("mon")} {stats.monitor_size[0]}×{stats.monitor_size[1]}
-        </span>
-        <span className="pill">
-          {t("cap")} {stats.capture_fps.toFixed(1)}/{settings.capture_fps} ·{" "}
-          {t("snd")} {stats.send_fps.toFixed(1)}/{settings.send_fps} FPS
-        </span>
-        <span className="pill">
-          {t("pkt")} {stats.packets_sent} · {t("fail")} {stats.packets_failed}
-        </span>
-
-        <div className="sep" />
-
-        <span>{t("profile")}</span>
-        <select
-          value={config.active_profile}
-          onChange={(e) => handleSwitchProfile(e.target.value)}
-        >
-          {Object.keys(config.profiles).map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="text"
-          style={{ width: 110 }}
-          placeholder={t("profilePlaceholder")}
-          value={profileInput}
-          onChange={(e) => setProfileInput(e.target.value)}
-        />
-        <button className="btn" style={{ flex: "none", padding: "4px 8px" }} onClick={handleSaveProfileAs}>
-          {t("saveAs")}
-        </button>
-        <button className="btn danger" style={{ flex: "none", padding: "4px 8px" }} onClick={handleDeleteProfile}>
-          {t("delete")}
-        </button>
-      </div>
+        </div>
 
       <div className="main">
         <div className="sidebar">
@@ -1312,6 +1530,17 @@ export default function App() {
               <span className="nav-icon">⚙</span>
               <span>{lang === "zh" ? "主题/设置" : "Theme & Settings"}</span>
             </button>
+            <button
+              className={`nav-item ${activeTab === "advanced" ? "active" : ""}`}
+              onClick={() => switchTab("advanced")}
+            >
+              <span className="nav-icon">⚡</span>
+              <span>{lang === "zh" ? "高级模式" : "Advanced"}</span>
+            </button>
+
+
+{/* //上面是主选项卡 */}
+            
           </div>
 
           <div key={activeTab} className={`tab-content ${slideDir === "left" ? "slide-left" : ""}`}>
@@ -1467,45 +1696,66 @@ export default function App() {
                   ))}
                 </div>
 
-                <div className="card">
-                  <h3>{t("sampling")}</h3>
-                  <div className="field">
+              <div className="card">
+                <h3>{t("sampling")}</h3>
+
+                <div className="field">
+                  <div className="row">
                     <span>{t("multiplier")}</span>
-                    <select
-                      value={settings.sample_multiplier}
-                      onChange={(e) => patch("sample_multiplier", Number(e.target.value))}
-                    >
-                      <option value={1}>1×</option>
-                      <option value={2}>2×</option>
-                      <option value={4}>4×</option>
-                    </select>
+                    <span className="val">{settings.sample_multiplier}×</span>
                   </div>
-                  <div className="field">
-                    <span>{t("spatial")}</span>
-                    <select
-                      value={settings.spatial_smooth}
-                      onChange={(e) => patch("spatial_smooth", Number(e.target.value))}
-                    >
-                      <option value={0}>{t("spatial0")}</option>
-                      <option value={1}>{t("spatial1")}</option>
-                      <option value={2}>{t("spatial2")}</option>
-                    </select>
-                  </div>
-                  <div className="field">
-                    <div className="row">
-                      <span>{t("ema")}</span>
-                      <span className="val">{settings.ema_alpha.toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1}
-                      step={0.05}
-                      value={settings.ema_alpha}
-                      onChange={(e) => patch("ema_alpha", Number(e.target.value))}
-                    />
-                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={8}
+                    step={1}
+                    value={settings.sample_multiplier}
+                    onChange={(e) =>
+                      patch("sample_multiplier", Number(e.target.value))
+                    }
+                  />
                 </div>
+
+                <div className="field">
+                  <div className="row">
+                    <span>{t("spatial")}</span>
+                    <span className="val">
+                      {settings.spatial_smooth === 0
+                        ? t("spatial0")
+                        : settings.spatial_smooth === 1
+                        ? t("spatial1")
+                        : t("spatial2")}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={1}
+                    value={settings.spatial_smooth}
+                    onChange={(e) =>
+                      patch("spatial_smooth", Number(e.target.value))
+                    }
+                  />
+                </div>
+
+                <div className="field">
+                  <div className="row">
+                    <span>{t("ema")}</span>
+                    <span className="val">{settings.ema_alpha.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={settings.ema_alpha}
+                    onChange={(e) =>
+                      patch("ema_alpha", Number(e.target.value))
+                    }
+                  />
+                </div>
+              </div>
               </>
             )}
 
@@ -1948,6 +2198,233 @@ export default function App() {
 
             {activeTab === "device" && (
               <>
+                {/* 硬件数字孪生*/}
+                <div className="card twin-card">
+                  <div className="row" style={{ marginBottom: 10, alignItems: "center" }}>
+                    <h3 style={{ margin: 0 }}>
+                      {lang === "zh" ? "硬件遥测" : "Hardware Telemetry"}
+                    </h3>
+                    <button
+                      className="btn"
+                      style={{ flex: "none", padding: "3px 10px" }}
+                      onClick={() => setTwinVisible((v) => !v)}
+                    >
+                      {twinVisible
+                        ? lang === "zh" ? "隐藏" : "Hide"
+                        : lang === "zh" ? "显示" : "Show"}
+                    </button>
+                  </div>
+
+                  {twinVisible && (
+                    <>
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>Heap {lang === "zh" ? "空闲" : "Free"}</span>
+                          <span className="val">
+                            {(telemetry.heap_free / 1024).toFixed(1)} /{" "}
+                            {(telemetry.heap_total / 1024).toFixed(1)} KB ·{" "}
+                            {lang === "zh" ? "已用" : "Used"}{" "}
+                            {(
+                              (1 -
+                                telemetry.heap_free /
+                                  Math.max(1, telemetry.heap_total)) *
+                              100
+                            ).toFixed(0)}
+                            %
+                          </span>
+                        </div>
+                        <div className="metric-bar">
+                          <div
+                            className={`metric-fill ${
+                              telemetry.heap_free / Math.max(1, telemetry.heap_total) < 0.25
+                                ? "danger"
+                                : telemetry.heap_free / Math.max(1, telemetry.heap_total) < 0.45
+                                ? "warn"
+                                : "ok"
+                            }`}
+                            style={{
+                              width: `${clampPct(
+                                telemetry.heap_free,
+                                0,
+                                Math.max(1, telemetry.heap_total)
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>{lang === "zh" ? "最低水位" : "Min Heap"}</span>
+                          <span className="val">
+                            {(telemetry.heap_min_free / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                        <div className="metric-bar thin">
+                          <div
+                            className="metric-fill ok"
+                            style={{
+                              width: `${clampPct(
+                                telemetry.heap_min_free,
+                                0,
+                                Math.max(1, telemetry.heap_total)
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>{lang === "zh" ? "最大连续块" : "Max Alloc"}</span>
+                          <span className="val">
+                            {(telemetry.heap_max_alloc / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                        <div className="metric-bar thin">
+                          <div
+                            className="metric-fill info"
+                            style={{
+                              width: `${clampPct(
+                                telemetry.heap_max_alloc,
+                                0,
+                                Math.max(1, telemetry.heap_total)
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {telemetry.psram_total > 0 && (
+                        <div className="metric-row">
+                          <div className="metric-head">
+                            <span>PSRAM {lang === "zh" ? "空闲" : "Free"}</span>
+                            <span className="val">
+                              {(telemetry.psram_free / 1048576).toFixed(2)} /{" "}
+                              {(telemetry.psram_total / 1048576).toFixed(2)} MB
+                            </span>
+                          </div>
+                          <div className="metric-bar">
+                            <div
+                              className="metric-fill ok"
+                              style={{
+                                width: `${clampPct(
+                                  telemetry.psram_free,
+                                  0,
+                                  Math.max(1, telemetry.psram_total)
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>CPU {lang === "zh" ? "估算" : "Est."}</span>
+                          <span className="val">{telemetry.cpu_load.toFixed(1)}%</span>
+                        </div>
+                        <div className="metric-bar">
+                          <div
+                            className={`metric-fill ${
+                              telemetry.cpu_load > 85
+                                ? "danger"
+                                : telemetry.cpu_load > 65
+                                ? "warn"
+                                : "ok"
+                            }`}
+                            style={{ width: `${clampPct(telemetry.cpu_load, 0, 100)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>Dev FPS</span>
+                          <span className="val">{telemetry.dev_fps.toFixed(1)} / 60</span>
+                        </div>
+                        <div className="metric-bar">
+                          <div
+                            className="metric-fill info"
+                            style={{ width: `${clampPct(telemetry.dev_fps, 0, 60)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>WiFi RSSI</span>
+                          <span className="val">
+                            {telemetry.rssi} dBm · CH {telemetry.wifi_channel}
+                          </span>
+                        </div>
+                        <div className="metric-bar">
+                          <div
+                            className={`metric-fill ${
+                              telemetry.rssi > -55
+                                ? "ok"
+                                : telemetry.rssi > -70
+                                ? "warn"
+                                : "danger"
+                            }`}
+                            style={{
+                              width: `${clampPct(telemetry.rssi, -90, -10)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>WiFi TX {lang === "zh" ? "功率" : "Power"}</span>
+                          <span className="val">{telemetry.tx_power_dbm.toFixed(1)} dBm</span>
+                        </div>
+                        <div className="metric-bar">
+                          <div
+                            className="metric-fill info"
+                            style={{
+                              width: `${clampPct(telemetry.tx_power_dbm, 0, 20)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>LED</span>
+                          <span className="val">
+                            {telemetry.leds} · {telemetry.dev_fps.toFixed(1)} fps
+                          </span>
+                        </div>
+                        <div className="metric-bar thin">
+                          <div
+                            className="metric-fill info"
+                            style={{ width: `${clampPct(telemetry.leds, 0, 300)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="metric-row">
+                        <div className="metric-head">
+                          <span>{lang === "zh" ? "估算功耗" : "Est. Power"}</span>
+                          <span className="val">{telemetry.power_w.toFixed(1)} W</span>
+                        </div>
+                        <div className="metric-bar thin">
+                          <div
+                            className={`metric-fill ${
+                              telemetry.power_w > 35
+                                ? "danger"
+                                : telemetry.power_w > 25
+                                ? "warn"
+                                : "ok"
+                            }`}
+                            style={{ width: `${clampPct(telemetry.power_w, 0, 45)}%` }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
                 {/* 设备与连接 */}
                 <div className="card">
                   <h3>{lang === "zh" ? "设备与连接" : "Device & Connection"}</h3>
@@ -1991,6 +2468,32 @@ export default function App() {
                       value={settings.heartbeat_timeout_sec}
                       onChange={(e) => patch("heartbeat_timeout_sec", Number(e.target.value))}
                     />
+                  </div>
+                                    <div className="field">
+                    <span>{lang === "zh" ? "WiFi 发射功率" : "WiFi TX Power"}</span>
+                    <select
+                      value={settings.wifi_tx_power}
+                      onChange={(e) => patch("wifi_tx_power", Number(e.target.value))}
+                    >
+                      <option value={2}>
+                        {lang === "zh" ? "2 dBm（最低发热）" : "2 dBm (Lowest Heat)"}
+                      </option>
+                      <option value={5}>
+                        {lang === "zh" ? "5 dBm" : "5 dBm"}
+                      </option>
+                      <option value={8}>
+                        {lang === "zh" ? "8.5 dBm（近距离推荐）" : "8.5 dBm (Near Field)"}
+                      </option>
+                      <option value={11}>
+                        {lang === "zh" ? "11 dBm" : "11 dBm"}
+                      </option>
+                      <option value={15}>
+                        {lang === "zh" ? "15 dBm" : "15 dBm"}
+                      </option>
+                      <option value={19}>
+                        {lang === "zh" ? "19.5 dBm（最大）" : "19.5 dBm (Max)"}
+                      </option>
+                    </select>
                   </div>
 
                   <div className="actions">
@@ -2089,68 +2592,73 @@ export default function App() {
               </>
             )}
              {activeTab === "theme" && (
-              <>
-                  <div className="grid2" style={{ marginTop: 8 }}>
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={ui.glass}
-                        onChange={(e) => patchUi("glass", e.target.checked)}
-                      />
-                      {t("glass")}
-                    </label>
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={ui.compact}
-                        onChange={(e) => patchUi("compact", e.target.checked)}
-                      />
-                      {t("compact")}
-                    </label>
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={config.autostart}
-                        onChange={(e) => handleAutostart(e.target.checked)}
-                      />
-                      {t("autostart")}
-                    </label>
+              <> 
+                              <div className="card">
+                  <h3>{lang === "zh" ? "配置方案" : "Profiles"}</h3>
+
+                  <div className="field">
+                    <span>{t("profile")}</span>
+                    <select
+                      value={config.active_profile}
+                      onChange={(e) => handleSwitchProfile(e.target.value)}
+                    >
+                      {Object.keys(config.profiles).map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-              <div className="field">
-                  <div className="row">
-                   <span>{lang === "zh" ? "侧栏宽度" : "Sidebar Width"}</span>
-                     <span className="val">{Math.round(ui.sidebar_width ?? 340)} px</span>
-                       </div>
-                        <input
-                          type="range"
-                           min={260}
-                           max={480}
-                           step={10}
-                           value={ui.sidebar_width ?? 340}
-                           onChange={(e) => patchUi("sidebar_width", Number(e.target.value))}
-                         />
-                    </div>
-                <div className="card">
+
+                  <div className="field">
+                    <span>{t("profilePlaceholder")}</span>
+                    <input
+                      type="text"
+                      placeholder={t("profilePlaceholder")}
+                      value={profileInput}
+                      onChange={(e) => setProfileInput(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="actions">
+                    <button className="btn" onClick={handleSaveProfileAs}>
+                      {t("saveAs")}
+                    </button>
+                    <button className="btn neutral-danger" onClick={handleDeleteProfile}>
+                      {t("delete")}
+                    </button>
+                  </div>
+                </div>            
+               <div className="card">
                   <h3>{lang === "zh" ? "界面与主题" : "Theme & UI"}</h3>
+
+                  {/* 语言 + 主题 */}
                   <div className="grid2">
                     <div className="field">
                       <span>{lang === "zh" ? "语言" : "Language"}</span>
-                      <select value={ui.language} onChange={(e) => patchUi("language", e.target.value)}>
+                      <select
+                        value={ui.language}
+                        onChange={(e) => patchUi("language", e.target.value)}
+                      >
                         <option value="zh">中文</option>
                         <option value="en">English</option>
                       </select>
                     </div>
                     <div className="field">
                       <span>{lang === "zh" ? "主题" : "Theme"}</span>
-                      <select value={ui.theme} onChange={(e) => patchUi("theme", e.target.value)}>
+                      <select
+                        value={ui.theme}
+                        onChange={(e) => patchUi("theme", e.target.value)}
+                      >
                         <option value="dark">{t("dark")}</option>
                         <option value="light">{t("light")}</option>
                         <option value="system">{t("system")}</option>
                       </select>
                     </div>
                   </div>
-                  
-                  <div className="field">
+
+                  {/* 强调色：这里只放颜色圆点和自定义取色器，必须在 </div> 前结束 */}
+                  <div className="field" style={{ marginTop: 8 }}>
                     <span>{lang === "zh" ? "强调色" : "Accent"}</span>
                     <div className="accent-dots">
                       {["blue", "green", "purple", "orange"].map((c) => (
@@ -2170,26 +2678,28 @@ export default function App() {
                           onClick={() => patchUi("accent", c)}
                         />
                       ))}
-                                <label
-            className={`accent-dot custom-accent ${
-              (ui.accent || "").startsWith("#") ? "active" : ""
-            }`}
-            style={{
-              background: (ui.accent || "").startsWith("#")
-                ? ui.accent
-                : "conic-gradient(red, yellow, green, cyan, blue, magenta, red)",
-            }}
-            title={lang === "zh" ? "自定义强调色" : "Custom Accent"}
-          >
-            <input
-              type="color"
-              value={(ui.accent || "").startsWith("#") ? ui.accent : "#8b5cf6"}
-              onChange={(e) => patchUi("accent", e.target.value)}
-            />
-          </label>
+                      <label
+                        className={`accent-dot custom-accent ${
+                          (ui.accent || "").startsWith("#") ? "active" : ""
+                        }`}
+                        style={{
+                          background: (ui.accent || "").startsWith("#")
+                            ? ui.accent
+                            : "conic-gradient(red, yellow, green, cyan, blue, magenta, red)",
+                        }}
+                        title={lang === "zh" ? "自定义强调色" : "Custom Accent"}
+                      >
+                        <input
+                          type="color"
+                          value={(ui.accent || "").startsWith("#") ? ui.accent : "#8b5cf6"}
+                          onChange={(e) => patchUi("accent", e.target.value)}
+                        />
+                      </label>
                     </div>
                   </div>
-                  <div className="grid2" style={{ marginTop: 8 }}>
+
+                  {/* 开关组：独立 grid2，不要放进 accent-dots */}
+                  <div className="grid2" style={{ marginTop: 10 }}>
                     <label className="row-inline" style={{ cursor: "pointer" }}>
                       <input
                         type="checkbox"
@@ -2206,37 +2716,54 @@ export default function App() {
                       />
                       {t("compact")}
                     </label>
+                    <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={ui.show_status_bar}
+                        onChange={(e) => patchUi("show_status_bar", e.target.checked)}
+                      />
+                      {lang === "zh" ? "底部状态栏" : "Bottom Status Bar"}
+                    </label>
+                    <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={config.autostart}
+                        onChange={(e) => handleAutostart(e.target.checked)}
+                      />
+                      {t("autostart")}
+                    </label>
+                      <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={ui.simple_mode}
+                        onChange={(e) => patchUi("simple_mode", e.target.checked)}
+                      />
+                      {lang === "zh" ? "简洁/低配预览" : "Simple / Low-Spec Preview"}
+                    </label>
+
+                  </div>
+
+                  {/* 侧栏宽度 */}
+                  <div className="field" style={{ marginTop: 10 }}>
+                    <div className="row">
+                      <span>{lang === "zh" ? "侧栏宽度" : "Sidebar Width"}</span>
+                      <span className="val">{Math.round(ui.sidebar_width ?? 340)} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={260}
+                      max={480}
+                      step={10}
+                      value={ui.sidebar_width ?? 340}
+                      onChange={(e) => patchUi("sidebar_width", Number(e.target.value))}
+                    />
                   </div>
                 </div>
+
+
+                
                 <div className="card">
                   <h3>{lang === "zh" ? "预览光晕与显示" : "Preview Halo & Visibility"}</h3>
-
-                  <div className="grid2">
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={ui.show_leds !== false}
-                        onChange={(e) => patchUi("show_leds", e.target.checked)}
-                      />
-                      {lang === "zh" ? "显示 LED 灯珠" : "Show LEDs"}
-                    </label>
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={ui.halo_enabled !== false}
-                        onChange={(e) => patchUi("halo_enabled", e.target.checked)}
-                      />
-                      {lang === "zh" ? "启用墙面光晕" : "Enable Halo"}
-                    </label>
-                    <label className="row-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={ui.show_monitors !== false}
-                        onChange={(e) => patchUi("show_monitors", e.target.checked)}
-                      />
-                      {lang === "zh" ? "显示多显示器预览" : "Show Other Monitors"}
-                    </label>
-                  </div>
 
                   <div className="field" style={{ marginTop: 10 }}>
                     <div className="row">
@@ -2296,6 +2823,33 @@ export default function App() {
                       value={ui.halo_radius ?? 0.26}
                       onChange={(e) => patchUi("halo_radius", Number(e.target.value))}
                     />
+                  </div>
+
+                  <div className="grid2">
+                    <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={ui.show_leds !== false}
+                        onChange={(e) => patchUi("show_leds", e.target.checked)}
+                      />
+                      {lang === "zh" ? "显示 LED 灯珠" : "Show LEDs"}
+                    </label>
+                    <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={ui.halo_enabled !== false}
+                        onChange={(e) => patchUi("halo_enabled", e.target.checked)}
+                      />
+                      {lang === "zh" ? "启用墙面光晕" : "Enable Halo"}
+                    </label>
+                    <label className="row-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={ui.show_monitors !== false}
+                        onChange={(e) => patchUi("show_monitors", e.target.checked)}
+                      />
+                      {lang === "zh" ? "显示多显示器预览" : "Show Other Monitors"}
+                    </label>
                   </div>
 
                   {monitors.length > 1 && (
@@ -2406,34 +2960,266 @@ export default function App() {
                       <option value="default">{lang === "zh" ? "默认渐变" : "Default Gradient"}</option>
                       <option value="mica">{lang === "zh" ? "云母 (Mica)" : "Mica"}</option>
                       <option value="frosted">{lang === "zh" ? "磨砂玻璃" : "Frosted"}</option>
-                      <option value="custom">{lang === "zh" ? "自定义图片" : "Custom Image"}</option>
-                    </select>
+                     </select>
                   </div>
-                  {ui.bg_mode === "custom" && (
+
+
+
+                                  <div className="field">
+                    <div className="row">
+                      <span>{lang === "zh" ? "模糊度" : "Blur"}</span>
+                      <span className="val">{Math.round(ui.bg_blur ?? 18)} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={40}
+                      step={1}
+                      value={ui.bg_blur ?? 18}
+                      onChange={(e) => patchUi("bg_blur", Number(e.target.value))}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <div className="row">
+                      <span>{lang === "zh" ? "面板不透明度" : "Panel Opacity"}</span>
+                      <span className="val">{(ui.bg_opacity ?? 0.72).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={0.95}
+                      step={0.01}
+                      value={ui.bg_opacity ?? 0.72}
+                      onChange={(e) => patchUi("bg_opacity", Number(e.target.value))}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <div className="row">
+                      <span>{lang === "zh" ? "饱和度" : "Saturation"}</span>
+                      <span className="val">{Math.round(ui.bg_saturation ?? 160)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={80}
+                      max={220}
+                      step={5}
+                      value={ui.bg_saturation ?? 160}
+                      onChange={(e) => patchUi("bg_saturation", Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="grid2">
                     <div className="field">
-                      <span>{lang === "zh" ? "选择应用背景图片" : "Choose App Background"}</span>
+                      <span>{lang === "zh" ? "渐变起色" : "Gradient A"}</span>
                       <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            if (typeof reader.result === "string") {
-                              patchUi("wallpaper", reader.result);
-                            }
-                          };
-                          reader.readAsDataURL(file);
-                        }}
+                        type="color"
+                        value={ui.bg_color_a || "#1b2433"}
+                        onChange={(e) => patchUi("bg_color_a", e.target.value)}
                       />
                     </div>
-                    
-                  )}
+                    <div className="field">
+                      <span>{lang === "zh" ? "渐变止色" : "Gradient B"}</span>
+                      <input
+                        type="color"
+                        value={ui.bg_color_b || "#0d1117"}
+                        onChange={(e) => patchUi("bg_color_b", e.target.value)}
+                      />
+                    </div>   
+                  </div>
+                </div>
+                {/*  ///////////////下面是高级模式  */}
+
+               </>
+            )}
+          </div>
+            {activeTab === "advanced" && (
+              <>
+                {/* 1. LED 索引与坐标映射 */}
+                <div className="card">
+                  <h3>{lang === "zh" ? "LED 索引与坐标映射" : "LED Index & Coordinate Mapping"}</h3>
+
+                  <label className="row-inline" style={{ cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={ui.show_led_indices}
+                      onChange={(e) => patchUi("show_led_indices", e.target.checked)}
+                    />
+                    {lang === "zh" ? "在预览中显示每颗 LED 编号" : "Show LED indices on preview"}
+                  </label>
+
+                  <div className="twin-row" style={{ marginTop: 8 }}>
+                    总灯数：{totalLeds} · 边数：{settings.segments.length}
+                  </div>
+
+                  {settings.segments.map((seg, idx) => {
+                    const before = settings.segments
+                      .slice(0, idx)
+                      .reduce((a, b) => a + b.count, 0);
+                    return (
+                      <div className="twin-row" key={idx}>
+                        #{idx + 1} {seg.edge.toUpperCase()} · 数量 {seg.count} · 索引{" "}
+                        {before}~{before + seg.count - 1} · 起止 {seg.start}~{seg.end} ·{" "}
+                        {seg.reverse ? "反向" : "正向"}
+                      </div>
+                    );
+                  })}
+
+                  <div className="twin-row">
+                    {lang === "zh"
+                      ? "需要增删/反转/修改区间请回“布局/映射”；打开编号后可在预览里核对物理灯序。"
+                      : "Edit segments in Layout tab; enable indices to verify physical order."}
+                  </div>
+                </div>
+
+                {/* 2. FFT 频段编辑器 */}
+                <div className="card">
+                  <h3>{lang === "zh" ? "FFT 频段编辑器" : "FFT Band Editor"}</h3>
+
+                  {(
+                    [
+                      ["audio_low_hz", "低频下限 Hz", 10, 200],
+                      ["audio_low_mid_hz", "低/中分界 Hz", 60, 1000],
+                      ["audio_high_hz", "中/高分界 Hz", 500, 6000],
+                      ["audio_max_hz", "高频上限 Hz", 2000, 16000],
+                      ["audio_gain_low", "低频增益", 0.1, 3],
+                      ["audio_gain_mid", "中频增益", 0.1, 3],
+                      ["audio_gain_high", "高频增益", 0.1, 3],
+                    ] as const
+                  ).map(([key, label, min, max]) => (
+                    <div className="field" key={key}>
+                      <div className="row">
+                        <span>{label}</span>
+                        <span className="val">
+                          {key.includes("gain")
+                            ? settings[key].toFixed(2)
+                            : Math.round(settings[key])}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        step={key.includes("gain") ? 0.05 : 10}
+                        value={settings[key]}
+                        onChange={(e) => patch(key, Number(e.target.value))}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* 3. 色彩科学高级 */}
+                <div className="card">
+                  <h3>{lang === "zh" ? "色彩科学高级" : "Color Science Advanced"}</h3>
+
+                  <div className="field">
+                    <div className="row">
+                      <span>{lang === "zh" ? "色温 (K)" : "Color Temperature"}</span>
+                      <span className="val">{Math.round(settings.color_temperature)} K</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2500}
+                      max={10000}
+                      step={100}
+                      value={settings.color_temperature}
+                      onChange={(e) =>
+                        patch("color_temperature", Number(e.target.value))
+                      }
+                    />
+                  </div>
+
+                  <div className="preset-row">
+                    <button onClick={() => patch("color_temperature", 4300)}>4300K 暖</button>
+                    <button onClick={() => patch("color_temperature", 6500)}>6500K 中性</button>
+                    <button onClick={() => patch("color_temperature", 8000)}>8000K 冷</button>
+                  </div>
+
+                  <label className="row-inline" style={{ cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.dithering}
+                      onChange={(e) => patch("dithering", e.target.checked)}
+                    />
+                    {lang === "zh" ? "抖动 Dithering（减少低亮色带）" : "Dithering"}
+                  </label>
+
+                  <div className="twin-row" style={{ marginTop: 8 }}>
+                    {lang === "zh"
+                      ? "曲线/亮度/Gamma/RGB 白平衡仍可在“色彩处理”中调，这里只做色温与抖动。"
+                      : "Use Color tab for curve/brightness/gains; here only temperature & dithering."}
+                  </div>
+                </div>
+
+                {/* 4. 抓屏性能剖析 */}
+                <div className="card">
+                  {settings.mode !== "screen" && (
+  <div className="twin-row" style={{ marginBottom: 8, color: "#eab308" }}>
+    {lang === "zh"
+      ? "当前为音频/游戏模式，屏幕抓取已暂停，抓取耗时显示 0 属正常。切回“屏幕映射”后恢复。"
+      : "Audio/Game mode: screen capture paused. Capture metrics 0 is expected."}
+  </div>
+)}
+                  <h3>{lang === "zh" ? "抓屏后端与性能剖析" : "Capture Backend & Profiling"}</h3>
+
+                  <div className="metric-head">
+                    <span>{lang === "zh" ? "抓屏后端" : "Backend"}</span>
+                    <span className="val">{stats.capture_backend || "xcap"}</span>
+                  </div>
+
+                  <div className="metric-row">
+                    <div className="metric-head">
+                      <span>{lang === "zh" ? "抓取耗时" : "Capture ms"}</span>
+                      <span className="val">{stats.capture_ms.toFixed(1)} ms</span>
+                    </div>
+                    <div className="metric-bar thin">
+                      <div
+                        className="metric-fill info"
+                        style={{ width: `${clampPct(stats.capture_ms, 0, 50)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="metric-row">
+                    <div className="metric-head">
+                      <span>{lang === "zh" ? "采样/平滑耗时" : "Process ms"}</span>
+                      <span className="val">{stats.process_ms.toFixed(2)} ms</span>
+                    </div>
+                    <div className="metric-bar thin">
+                      <div
+                        className="metric-fill ok"
+                        style={{ width: `${clampPct(stats.process_ms, 0, 10)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="metric-row">
+                    <div className="metric-head">
+                      <span>{lang === "zh" ? "帧周期" : "Frame ms"}</span>
+                      <span className="val">{stats.frame_ms.toFixed(1)} ms</span>
+                    </div>
+                    <div className="metric-bar thin">
+                      <div
+                        className="metric-fill info"
+                        style={{ width: `${clampPct(stats.frame_ms, 0, 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="twin-row" style={{ marginTop: 8 }}>
+                    抓取 {stats.capture_fps.toFixed(1)} / {settings.capture_fps} FPS · 发送{" "}
+                    {stats.send_fps.toFixed(1)} / {settings.send_fps} FPS
+                  </div>
+                  <div className="twin-row">
+                    {lang === "zh"
+                      ? "3K/4K 屏若 capture_ms 偏高，可先在“抓取/显示”降 FPS；后续替换 DXGI/WGC 局部 ROI 回读可再降一个量级。"
+                      : "On 3K/4K screens lower capture FPS first; later DXGI/WGC ROI readback can reduce cost further."}
+                  </div>
                 </div>
               </>
             )}
-          </div>
+
+
         </div>
         
         <div
@@ -2444,7 +3230,19 @@ export default function App() {
           onPointerCancel={handleSidebarResizeEnd}
           title={lang === "zh" ? "拖动调整侧栏宽度" : "Drag to resize sidebar"}
         />
+
+
         <div className="preview-wrap">
+        <div
+          className="preview-wrap"
+         
+        >
+
+
+        </div>
+
+
+
           <canvas
             ref={canvasRef}
             onPointerDown={(e) => {
@@ -2481,9 +3279,63 @@ export default function App() {
           <div className="preview-hint">
             {t("previewHint")} {stats.last_error ? `· Error: ${stats.last_error}` : ""}
           </div>
-          
+          {/* // Bottom bar with stats底部加状态栏 */}
+
+         <div className="bottom-bar">
+        <span className="pill status-pill">
+  <span
+    className={`dot ${stats.running ? (stats.adaptive_sleeping ? "sleep" : "running") : ""}`}
+  />
+  <span className="status-text">
+    {stats.running
+      ? stats.adaptive_sleeping
+        ? t("sleeping")
+        : t("running")
+      : t("stopped")}
+  </span>
+</span>
+        <span className="pill">
+          {t("mon")} {stats.monitor_size[0]}×{stats.monitor_size[1]}
+        </span>
+        <span className="pill">
+          {t("cap")} {stats.capture_fps.toFixed(1)}/{settings.capture_fps} · {t("snd")} {stats.send_fps.toFixed(1)}/{settings.send_fps} FPS
+        </span>
+        <span className="pill" title={`packets: ${stats.packets_sent}`}>
+          {t("pkt")} {formatCount(stats.packets_sent)} · {t("fail")} {formatCount(stats.packets_failed)}
+        </span>
+        <span className="pill">LEDs {totalLeds}</span>
+        {stats.last_error && <span className="pill" style={{ color: "#fca5a5" }}>{stats.last_error}</span>}
+      </div>
+
+
         </div>
       </div>
-    </div>
+            {ui.show_status_bar && (
+        <div className="bottom-bar">
+          <span className="pill">
+            <span className={`dot ${stats.running ? (stats.adaptive_sleeping ? "sleep" : "running") : ""}`} />
+            {stats.running
+              ? stats.adaptive_sleeping ? t("sleeping") : t("running")
+              : t("stopped")}
+          </span>
+          <span className="pill">{t("mon")} {stats.monitor_size[0]}×{stats.monitor_size[1]}</span>
+          <span className="pill">
+            {t("cap")} {stats.capture_fps.toFixed(1)}/{settings.capture_fps} ·{" "}
+            {t("snd")} {stats.send_fps.toFixed(1)}/{settings.send_fps} FPS
+          </span>
+          <span className="pill">
+            {t("pkt")} {formatCount(stats.packets_sent)} · {t("fail")} {formatCount(stats.packets_failed)}
+          </span>
+          <span className="pill">LEDs {totalLeds}</span>
+          <span className="pill">
+            ESP: {telemetry.online ? `${telemetry.rssi}dBm · Heap ${(telemetry.heap_free / 1024).toFixed(0)}KB` : (lang === "zh" ? "离线" : "Offline")}
+          </span>
+          {stats.last_error && (
+            <span className="pill" style={{ color: "#fca5a5" }}>{stats.last_error}</span>
+          )}
+        </div>
+      )}
+      </div>
+    </>
   );
 }

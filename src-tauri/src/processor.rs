@@ -12,15 +12,24 @@ fn edge_to_uv(edge: Edge, t: f32) -> (f32, f32) {
 }
 
 fn process_color(r: f32, g: f32, b: f32, s: &Settings) -> Rgb {
+    // 1. RGB 独立增益
     let mut r = r * s.gain_r;
     let mut g = g * s.gain_g;
     let mut b = b * s.gain_b;
 
+    // 2. 色温映射：6500K 为中性，偏暖加红减蓝，偏冷反之
+    let temp = s.color_temperature.clamp(2500.0, 10000.0);
+    let temp_factor = (temp - 6500.0) / 3500.0; // -1.14 ~ +1.0
+    r *= (1.0 - temp_factor * 0.18).clamp(0.65, 1.35);
+    b *= (1.0 + temp_factor * 0.18).clamp(0.65, 1.35);
+
+    // 3. 对比度
     let c = s.contrast;
     r = (r - 0.5) * c + 0.5;
     g = (g - 0.5) * c + 0.5;
     b = (b - 0.5) * c + 0.5;
 
+    // 4. 饱和度
     let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let sat = s.saturation;
     r = luma + (r - luma) * sat;
@@ -53,10 +62,24 @@ fn process_color(r: f32, g: f32, b: f32, s: &Settings) -> Rgb {
         (curved * s.max_brightness * s.brightness).clamp(0.0, 1.0)
     };
 
+    let mut out_r = curve(r) * 255.0;
+    let mut out_g = curve(g) * 255.0;
+    let mut out_b = curve(b) * 255.0;
+
+    // 5. 简单抖动，减少低亮色带
+    if s.dithering {
+        let n = ((r * 12.9898 + g * 78.233 + b * 37.719).sin() * 43758.5453)
+            .rem_euclid(1.0)
+            - 0.5;
+        out_r += n;
+        out_g += n;
+        out_b += n;
+    }
+
     Rgb {
-        r: (curve(r) * 255.0).round() as u8,
-        g: (curve(g) * 255.0).round() as u8,
-        b: (curve(b) * 255.0).round() as u8,
+        r: out_r.round().clamp(0.0, 255.0) as u8,
+        g: out_g.round().clamp(0.0, 255.0) as u8,
+        b: out_b.round().clamp(0.0, 255.0) as u8,
     }
 }
 
@@ -83,11 +106,7 @@ pub fn sample_leds(img: &RgbaImage, s: &Settings) -> Vec<Rgb> {
     let y_min = it.min(h - 1.0);
     let y_max = (h - 1.0 - ib).max(y_min);
 
-    let mult = match s.sample_multiplier {
-        1 => 1usize,
-        4 => 4usize,
-        _ => 2usize,
-    };
+    let mult = s.sample_multiplier.clamp(1, 8) as usize;
 
     let mut out = Vec::with_capacity(s.total_leds());
 

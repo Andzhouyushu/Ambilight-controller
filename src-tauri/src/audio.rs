@@ -1018,6 +1018,7 @@ fn run_loopback_once(
                 );
 
                 let frame = render_audio_frame(&s, &mut fx_state);
+                #[allow(unused_mut)]
                 let mut st = state.lock().unwrap();
                 st.leds = frame;
                 st.stats.total_leds = s.total_leds();

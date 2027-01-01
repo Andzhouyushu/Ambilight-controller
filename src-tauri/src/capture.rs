@@ -86,6 +86,7 @@ pub fn spawn_capture(
                         let mut st = state_cap.lock().unwrap();
                         st.stats.capture_fps = 0.0;
                         st.stats.adaptive_sleeping = false;
+                        st.stats.capture_backend = "xcap".to_string();
                     }
                     cap_frames = 0;
                     rate_window = Instant::now();
@@ -132,11 +133,17 @@ pub fn spawn_capture(
                 last_capture = Instant::now();
 
                 if let Some(ref monitor) = current_monitor {
-                    match monitor.capture_image() {
+                    let cap_start = Instant::now();
+                    let cap_res = monitor.capture_image();
+                    let cap_ms = cap_start.elapsed().as_secs_f32() * 1000.0;
+
+                    match cap_res {
                         Ok(img) => {
+                            let proc_start = Instant::now();
                             let sampled = sample_leds(&img, &s);
                             let spatial = spatial_smooth(&sampled, s.spatial_smooth);
                             let smoothed = ema_smooth(&prev_ema, &spatial, s.ema_alpha);
+                            let proc_ms = proc_start.elapsed().as_secs_f32() * 1000.0;
                             prev_ema = smoothed.clone();
 
                             if s.adaptive_idle
@@ -158,17 +165,29 @@ pub fn spawn_capture(
                                 }
                             }
                             prev_idle_frame = smoothed.clone();
-                            adaptive_sleeping =
-                                s.adaptive_idle && idle_count >= s.idle_frames;
+
+                            let prev_sleeping = adaptive_sleeping;
+                            adaptive_sleeping = s.adaptive_idle && idle_count >= s.idle_frames;
 
                             {
                                 let mut st = state_cap.lock().unwrap();
+                                if prev_sleeping != adaptive_sleeping {
+                                    st.push_log(if adaptive_sleeping {
+                                        "Adaptive idle: sleeping"
+                                    } else {
+                                        "Adaptive idle: active"
+                                    });
+                                }
                                 let old = std::mem::replace(&mut st.capture_curr, smoothed);
                                 st.capture_prev = old;
                                 st.last_capture_at = Instant::now();
                                 st.capture_interval_ms = cap_interval.as_secs_f32() * 1000.0;
                                 st.stats.adaptive_sleeping = adaptive_sleeping;
                                 st.stats.total_leds = s.total_leds();
+                                st.stats.capture_ms = cap_ms;
+                                st.stats.process_ms = proc_ms;
+                                st.stats.frame_ms = cap_interval.as_secs_f32() * 1000.0;
+                                st.stats.capture_backend = "xcap".to_string();
                             }
 
                             cap_frames += 1;
@@ -176,6 +195,8 @@ pub fn spawn_capture(
                         Err(e) => {
                             let mut st = state_cap.lock().unwrap();
                             st.stats.last_error = Some(format!("Capture error: {e}"));
+                            st.stats.capture_ms = cap_ms;
+                            st.stats.capture_backend = "xcap".to_string();
                             st.push_log(format!("Capture error: {e}"));
                             thread::sleep(Duration::from_millis(300));
                         }
@@ -329,31 +350,181 @@ pub fn spawn_capture(
     }
 }
 
-pub fn discover_devices_blocking(port: u16, timeout_ms: u64) -> Vec<DeviceInfo> {
+pub fn discover_devices_blocking(port: u16, timeout_ms: u64, extra_ip: Option<String>) -> Vec<DeviceInfo> {
     let mut results = Vec::new();
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        let _ = sock.set_broadcast(true);
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(100)));
-        let _ = sock.send_to(b"AMB_DISCOVER", format!("255.255.255.255:{port}"));
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+        return results;
+    };
+    let _ = sock.set_broadcast(true);
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(100)));
 
-        let start = Instant::now();
-        let timeout = Duration::from_millis(timeout_ms.clamp(200, 3000));
-        let mut buf = [0u8; 256];
+    let mut targets: Vec<String> = vec![format!("255.255.255.255:{port}")];
 
-        while start.elapsed() < timeout {
-            if let Ok((n, addr)) = sock.recv_from(&mut buf) {
-                let ip = addr.ip().to_string();
-                let info = String::from_utf8_lossy(&buf[..n]).to_string();
-                if !results.iter().any(|d: &DeviceInfo| d.ip == ip && d.port == port) {
-                    results.push(DeviceInfo {
-                        ip,
-                        port,
-                        info,
-                        rtt_ms: start.elapsed().as_millis() as u64,
-                    });
-                }
+    if let Some(ip) = extra_ip {
+        let ip = ip.trim().to_string();
+        if !ip.is_empty() && ip != "255.255.255.255" {
+            targets.push(format!("{}:{}", ip, port));
+            if let Ok(addr) = ip.parse::<std::net::Ipv4Addr>() {
+                let o = addr.octets();
+                targets.push(format!("{}.{}.{}.255:{}", o[0], o[1], o[2], port));
+            }
+        }
+    }
+
+    let start = Instant::now();
+    let timeout = Duration::from_millis(timeout_ms.clamp(300, 3000));
+    let mut buf = [0u8; 256];
+    let mut last_send = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+
+    while start.elapsed() < timeout {
+        if last_send.elapsed() >= Duration::from_millis(250) {
+            last_send = Instant::now();
+            for t in &targets {
+                let _ = sock.send_to(b"AMB_DISCOVER", t);
+            }
+        }
+
+        if let Ok((n, addr)) = sock.recv_from(&mut buf) {
+            let ip = addr.ip().to_string();
+            let info = String::from_utf8_lossy(&buf[..n]).to_string();
+            if !results.iter().any(|d: &DeviceInfo| d.ip == ip && d.port == port) {
+                results.push(DeviceInfo {
+                    ip,
+                    port,
+                    info,
+                    rtt_ms: start.elapsed().as_millis() as u64,
+                });
             }
         }
     }
     results
+}
+
+pub fn spawn_telemetry_thread(app: AppHandle, state: Arc<Mutex<AppState>>) {
+    thread::spawn(move || {
+        let sock = match UdpSocket::bind("0.0.0.0:0") {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(150)));
+
+        let mut last_reply = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
+
+        // WiFi 发射功率同步状态
+        let mut last_txpwr: i32 = -1;
+        let mut last_txpwr_send = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
+        let mut last_online = false;
+        let mut buf = [0u8; 512];
+
+        loop {
+            let s = {
+                let st = state.lock().unwrap();
+                st.active_settings()
+            };
+
+            let addr = format!("{}:{}", s.esp_ip.trim(), s.udp_port);
+            let _ = sock.send_to(b"AMB_STATUS", &addr);
+
+            if s.wifi_tx_power != last_txpwr || last_txpwr_send.elapsed() >= Duration::from_secs(10) {
+                let cmd = format!("AMB_TXPWR:{}", s.wifi_tx_power);
+                let _ = sock.send_to(cmd.as_bytes(), &addr);
+                last_txpwr = s.wifi_tx_power;
+                last_txpwr_send = Instant::now();
+            }
+
+            if let Ok((n, _)) = sock.recv_from(&mut buf) {
+                let text = String::from_utf8_lossy(&buf[..n]);
+                if text.starts_with("AMB_STATUS:") {
+                    let mut heap = 0u32;
+                    let mut heapsize = 0u32;
+                    let mut minheap = 0u32;
+                    let mut maxalloc = 0u32;
+                    let mut psram = 0u32;
+                    let mut psramsize = 0u32;
+                    let mut rssi = 0i32;
+                    let mut chan = 0i32;
+                    let mut txraw = 0i32;
+                    let mut uptime = 0u64;
+                    let mut leds = 0usize;
+                    let mut fps = 0f32;
+                    let mut reset = 0i32;
+
+                    for part in text.trim_start_matches("AMB_STATUS:").split(',') {
+                        if let Some((k, v)) = part.split_once('=') {
+                            match k.trim() {
+                                "heap" => heap = v.parse().unwrap_or(0),
+                                "heapsize" => heapsize = v.parse().unwrap_or(0),
+                                "minheap" => minheap = v.parse().unwrap_or(0),
+                                "maxalloc" => maxalloc = v.parse().unwrap_or(0),
+                                "psram" => psram = v.parse().unwrap_or(0),
+                                "psramsize" => psramsize = v.parse().unwrap_or(0),
+                                "rssi" => rssi = v.parse().unwrap_or(0),
+                                "chan" => chan = v.parse().unwrap_or(0),
+                                "txraw" => txraw = v.parse().unwrap_or(0),
+                                "uptime" => uptime = v.parse().unwrap_or(0),
+                                "leds" => leds = v.parse().unwrap_or(0),
+                                "fps" => fps = v.parse().unwrap_or(0.0),
+                                "reset" => reset = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    let tx_power_dbm = (txraw as f32) * 0.25;
+                    let cpu_load =
+                        ((fps / 60.0) * 35.0 + (leds as f32 / 300.0) * 25.0).clamp(0.0, 95.0);
+                    let power_w =
+                        (leds as f32 * 0.3 * s.brightness.clamp(0.0, 1.5) * 0.6) + 0.6;
+
+                    let telemetry = crate::types::DeviceTelemetry {
+                        online: true,
+                        heap_free: heap,
+                        heap_total: if heapsize > 0 { heapsize } else { 357808 },
+                        heap_min_free: minheap,
+                        heap_max_alloc: maxalloc,
+                        psram_free: psram,
+                        psram_total: psramsize,
+                        rssi,
+                        wifi_channel: chan.clamp(0, 255) as u8,
+                        tx_power_dbm,
+                        uptime_s: uptime,
+                        leds,
+                        dev_fps: fps,
+                        cpu_load,
+                        power_w,
+                        reset_reason: reset,
+                    };
+
+                    {
+                        let mut st = state.lock().unwrap();
+                        st.device_telemetry = telemetry.clone();
+                        if !last_online {
+                            st.push_log(format!("ESP device online: {}", s.esp_ip));
+                            last_online = true;
+                        }
+                    }
+                    let _ = app.emit("device_telemetry", telemetry);
+                    last_reply = Instant::now();
+                }
+            }
+
+            if last_reply.elapsed() > Duration::from_secs(5) {
+                let mut st = state.lock().unwrap();
+                if st.device_telemetry.online {
+                    st.device_telemetry.online = false;
+                    st.push_log("ESP device offline");
+                    let _ = app.emit("device_telemetry", st.device_telemetry.clone());
+                }
+                last_online = false;
+            }
+
+            thread::sleep(Duration::from_millis(1000));
+        }
+    });
 }
